@@ -77,6 +77,7 @@ jobs:
 
       - name: Configure UBI-only image and BTF kernel
         run: |
+          chmod 0755 files/etc/init.d/dae
           ./scripts/kconfig.pl + \
             configs/an7583.config \
             configs/release.config \
