@@ -131,7 +131,7 @@ jobs:
         run: |
           mkdir -p release
           cp -a bin/targets/airoha/an7583/* release/
-          (cd release && sha256sum * > SHA(cd release && find . -maxdepth 1 -type f ! -name 'SHA256SUMS' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
+          (cd release && find . -maxdepth 1 -type f ! -name 'SHA256SUMS' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
 256SUMS)
           tar --zstd -cf xg040gmf-ubi-kdae.tar.zst -C release .
 
