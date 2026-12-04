@@ -51,9 +51,18 @@ jobs:
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
             uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
 
-      - name: Fetch KDAE source
+      - name: Fetch KDAE source and BPF headers
         run: |
           git clone --depth=1 --branch kdae https://github.com/itoywh/kdae.git kdae-src
+          # KDAE keeps its BPF headers in dae_bpf_headers Git submodules.
+          # The previous workflow cloned the repository without initializing
+          # those submodules, leaving control/kern/headers/ empty.
+          git -C kdae-src submodule sync --recursive
+          git -C kdae-src submodule update --init --recursive
+          test -s kdae-src/control/kern/headers/errno-base.h
+          test -s kdae-src/trace/kern/headers/errno-base.h
+          echo "KDAE BPF header submodules initialized:"
+          git -C kdae-src submodule status --recursive
 
       - name: Set up Go for KDAE
         uses: actions/setup-go@v6
