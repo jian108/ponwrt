@@ -87,9 +87,9 @@ jobs:
       - name: Configure UBI-only image and BTF kernel
         run: |
           chmod 0755 files/etc/init.d/dae
+          # kconfig.pl '+' is a binary operator: nest it to merge 3 configs.
           ./scripts/kconfig.pl + \
-            configs/an7583.config \
-            configs/release.config \
+            + configs/an7583.config configs/release.config \
             configs/xg040gmf-ubi-kdae.config > .config
           make defconfig
 
