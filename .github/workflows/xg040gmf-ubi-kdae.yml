@@ -1,0 +1,146 @@
+name: Build XG-040G-MF UBI with KDAE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - actions/xg040gmf-ubi-kdae
+    paths:
+      - ".github/workflows/xg040gmf-ubi-kdae.yml"
+      - "configs/an7583.config"
+      - "configs/release.config"
+      - "configs/xg040gmf-ubi-kdae.config"
+      - "target/linux/airoha/an7583/config-6.18"
+      - "files/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xg040gmf-ubi-kdae-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: AN7583 Nokia XG-040G-MF UBI + KDAE
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout PonWrt
+        uses: actions/checkout@v6
+
+      - name: Free build space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get clean
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler dwarves flex \
+            gawk gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
+
+      - name: Fetch KDAE source and BPF headers
+        run: |
+          git clone --depth=1 --branch kdae https://github.com/itoywh/kdae.git kdae-src
+          # KDAE keeps its BPF headers in dae_bpf_headers Git submodules.
+          # The previous workflow cloned the repository without initializing
+          # those submodules, leaving control/kern/headers/ empty.
+          git -C kdae-src submodule sync --recursive
+          git -C kdae-src submodule update --init --recursive
+          test -s kdae-src/control/kern/headers/errno-base.h
+          test -s kdae-src/trace/kern/headers/errno-base.h
+          echo "KDAE BPF header submodules initialized:"
+          git -C kdae-src submodule status --recursive
+
+      - name: Set up Go for KDAE
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: kdae-src/go.mod
+          cache: true
+          cache-dependency-path: kdae-src/go.sum
+
+      - name: Build KDAE for aarch64
+        run: |
+          make -C kdae-src -j"$(nproc)" \
+            GOARCH=arm64 OUTPUT=dae CLANG=clang STRIP=llvm-strip dae
+          file kdae-src/dae
+          readelf -h kdae-src/dae | grep -E 'Class:|Machine:'
+          install -D -m 0755 kdae-src/dae files/usr/bin/dae
+
+      - name: Install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure UBI-only image and BTF kernel
+        run: |
+          chmod 0755 files/etc/init.d/dae
+          # kconfig.pl '+' is a binary operator: nest it to merge 3 configs.
+          ./scripts/kconfig.pl + \
+            + configs/an7583.config configs/release.config \
+            configs/xg040gmf-ubi-kdae.config > .config
+          make defconfig
+
+          grep -q '^CONFIG_TARGET_DEVICE_airoha_an7583_DEVICE_nokia_xg-040g-mf-ubi=y$' .config
+          ! grep -q '^CONFIG_TARGET_DEVICE_airoha_an7583_DEVICE_nokia_xg-040g-mf=y$' .config
+          grep -q '^CONFIG_KERNEL_DEBUG_INFO_BTF=y$' .config
+          grep -q '^# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set$' .config
+          grep -q '^CONFIG_PACKAGE_kmod-sched-core=y$' .config
+          grep -q '^CONFIG_PACKAGE_kmod-sched-bpf=y$' .config
+          echo "Validated UBI-only profile and KDAE kernel options."
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: xg040gmf-ubi-kdae-dl-${{ hashFiles('feeds.conf.default', 'configs/*.config') }}
+          restore-keys: |
+            xg040gmf-ubi-kdae-dl-
+
+      - name: Download OpenWrt sources
+        run: make download -j"$(nproc)"
+
+      - name: Build PonWrt firmware
+        run: make -j"$(nproc)" V=s
+
+      - name: Verify BTF and firmware outputs
+        run: |
+          set -eux
+          VMLINUX="$(find build_dir/target-* -type f -name vmlinux -print -quit)"
+          test -n "$VMLINUX"
+          llvm-readelf -S "$VMLINUX" | grep -E '\.BTF([[:space:]]|$)'
+          OUT="bin/targets/airoha/an7583"
+          test -s "$OUT"/*nokia_xg-040g-mf-ubi*sysupgrade.itb
+          test -s "$OUT"/*nokia_xg-040g-mf*bl31-uboot.fip
+          test -s "$OUT"/*nokia_xg-040g-mf*preloader.bin
+          find "$OUT" -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
+
+      - name: Package firmware and checksums
+        run: |
+          mkdir -p release
+          cp -a bin/targets/airoha/an7583/* release/
+          (cd release && find . -maxdepth 1 -type f ! -name 'SHA256SUMS' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
+256SUMS)
+          tar --zstd -cf xg040gmf-ubi-kdae.tar.zst -C release .
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XG-040G-MF-UBI-KDAE
+          path: |
+            xg040gmf-ubi-kdae.tar.zst
+            release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

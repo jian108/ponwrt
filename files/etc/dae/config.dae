@@ -1,0 +1,12 @@
+# KDAE starter configuration.
+# This safe starter config routes traffic directly until you add nodes/rules.
+# Edit this file before enabling dae as a transparent proxy.
+global {
+  wan_interface: auto
+  log_level: info
+  auto_config_kernel_parameter: true
+}
+
+routing {
+  fallback: direct
+}
